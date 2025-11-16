@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Knight's Tour — Warnsdorff (HTML + JS)</title>
+  <style>
+    :root{--bg:#0f172a;--panel:#0b1220;--accent:#3b81f3;--muted:#94a3b8}
+    html,body{height:100%;margin:0;font-family:Inter,Segoe UI,Roboto,Arial,sans-serif;background:linear-gradient(180deg,#07102a,#081226);color:#e6eef8}
+    .app{max-width:1000px;margin:28px auto;padding:20px;background:rgba(255,255,255,0.02);border-radius:12px;box-shadow:0 8px 30px rgba(2,6,23,0.6)}
+    h1{margin:0 0 8px;font-size:20px}
+    .controls{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+    .control{background:var(--panel);padding:10px;border-radius:8px;min-width:160px}
+    label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+    input[type=number],select{width:100%;padding:8px;border-radius:6px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+    button{padding:10px 12px;border-radius:8px;border:none;background:var(--accent);color:#04203a;cursor:pointer;font-weight:600}
+    button.secondary{background:#475569;color:#e6eef8}
+    .board-wrap{display:flex;gap:18px;align-items:flex-start}
+    canvas{background:#f8fafc;border-radius:8px}
+    .legend{font-size:13px;color:var(--muted)}
+    .small{font-size:12px;color:var(--muted)}
+    .footer{margin-top:12px;color:var(--muted);font-size:13px}
+    .row{display:flex;gap:8px}
+    .hint{color:#c7d2fe;font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Knight's Tour — Warnsdorff (HTML + JavaScript)</h1>
+    <div class="controls">
+      <div class="control">
+        <label>Kích thước bàn (n × n)</label>
+        <input id="size" type="number" min="5" max="20" value="8" />
+      </div>
+      <div class="control">
+        <label>Vị trí bắt đầu (hàng, cột) — 1-based</label>
+        <div style="display:flex;gap:6px"><input id="startRow" type="number" min="1" value="1" style="width:48%" /><input id="startCol" type="number" min="1" value="1" style="width:48%" /></div>
+        <div class="small">Hoặc click trực tiếp lên ô để chọn</div>
+      </div>
+      <div class="control">
+        <label>Tốc độ (ms giữa các bước)</label>
+        <input id="speed" type="number" min="10" max="2000" value="120" />
+      </div>
+      <div class="control" style="display:flex;flex-direction:column;gap:8px;justify-content:center">
+        <button id="run">Chạy Warnsdorff</button>
+        <div style="display:flex;gap:6px"><button id="animate" class="secondary">Bật animation</button><button id="clear" class="secondary">Xóa</button></div>
+      </div>
+    </div>
+
+    <div class="board-wrap">
+      <canvas id="board" width="640" height="640"></canvas>
+      <div>
+        <div class="legend"><strong>Chú ý</strong></div>
+        <p class="small">- Mặc định algorithm Warnsdorff sẽ chọn ô kế tiếp có <em>ít lựa chọn nhất</em>.</p>
+        <p class="small">- Click lên ô để chọn vị trí bắt đầu; hoặc nhập hàng & cột (1-based).</p>
+        <p class="small">- Nếu Warnsdorff thất bại (hiếm với kích thước chuẩn), bạn có thể thử đổi vị trí bắt đầu hoặc sử dụng backtracking (không tích hợp ở demo này).</p>
+        <p class="hint">Nhấn <strong>Chạy Warnsdorff</strong> để tính lượt đi. Sau đó nhấn <strong>Bật animation</strong> để xem di chuyển.</p>
+      </div>
+    </div>
+
+    <div class="footer">Mình đã triển khai thuật toán Warnsdorff và vẽ kết quả bằng canvas. Hãy thử thay đổi kích thước bàn và vị trí bắt đầu nhé.</div>
+  </div>
+
+  <script>
+    // 8 hướng của quân mã
+    const MOVES = [
+      [2,1],[1,2],[-1,2],[-2,1],[-2,-1],[-1,-2],[1,-2],[2,-1]
+    ];
+
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    const sizeInput = document.getElementById('size');
+    const startRowInput = document.getElementById('startRow');
+    const startColInput = document.getElementById('startCol');
+    const runBtn = document.getElementById('run');
+    const animateBtn = document.getElementById('animate');
+    const clearBtn = document.getElementById('clear');
+    const speedInput = document.getElementById('speed');
+
+    let N = parseInt(sizeInput.value,10);
+    let board = [];
+    let tour = null;
+    let cellSize = 640 / N;
+    let start = {r:0,c:0};
+    let animating = false;
+    let animationTimer = null;
+
+    function initBoard(n){
+      N = n;
+      board = new Array(N).fill(null).map(()=>new Array(N).fill(-1));
+      cellSize = canvas.width / N;
+      drawBoard();
+    }
+
+    function drawBoard(path=null, highlightIndex=null){
+      // background
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      // draw cells
+      for(let r=0;r<N;r++){ 
+        for(let c=0;c<N;c++){
+          const isLight = (r+c)%2===0;
+          ctx.fillStyle = isLight ? '#f3f4f6' : '#e2e8f0';
+          ctx.fillRect(c*cellSize, r*cellSize, cellSize, cellSize);
+        }
+      }
+
+      // draw path lines if available
+      if(path){
+        ctx.lineWidth = Math.max(1, cellSize * 0.06);
+        ctx.strokeStyle = 'rgba(59,130,246,0.9)';
+        ctx.beginPath();
+        for(let i=0;i<path.length;i++){
+          const [r,c] = path[i];
+          const cx = c*cellSize + cellSize/2;
+          const cy = r*cellSize + cellSize/2;
+          if(i===0) ctx.moveTo(cx,cy);
+          else ctx.lineTo(cx,cy);
+        }
+        ctx.stroke();
+      }
+
+      // draw numbers
+      ctx.font = Math.max(12, cellSize*0.22)+'px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for(let r=0;r<N;r++){
+        for(let c=0;c<N;c++){
+          const val = board[r][c];
+          if(val>=0){
+            const x = c*cellSize + cellSize/2;
+            const y = r*cellSize + cellSize/2;
+            // highlight current
+            if(highlightIndex===val){
+              ctx.fillStyle = 'rgba(99,102,241,0.95)';
+              ctx.beginPath();
+              ctx.arc(x,y, Math.max(10,cellSize*0.22),0,Math.PI*2);
+              ctx.fill();
+              ctx.fillStyle = '#fff';
+            } else {
+              ctx.fillStyle = '#0b1220';
+            }
+            ctx.fillText(val.toString(), x, y);
+          }
+        }
+      }
+
+      // border
+      ctx.strokeStyle = 'rgba(2,6,23,0.6)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(0,0,canvas.width,canvas.height);
+    }
+
+    function isValid(r,c){
+      return r>=0 && r<N && c>=0 && c<N && board[r][c]===-1;
+    }
+
+    function countMoves(r,c){
+      let cnt=0;
+      for(const [dr,dc] of MOVES){
+        const nr = r+dr, nc = c+dc;
+        if(isValid(nr,nc)) cnt++;
+      }
+      return cnt;
+    }
+
+    // Warnsdorff implementation
+    function warnsdorff(startR, startC){
+      // reset
+      board = new Array(N).fill(null).map(()=>new Array(N).fill(-1));
+      let r = startR, c = startC;
+      board[r][c] = 0;
+      const path = [[r,c]];
+
+      for(let step=1; step<N*N; step++){
+        let best = null;
+        let minDeg = 99;
+        // shuffle MOVES deterministic? to keep reproducible, use fixed order
+        for(const [dr,dc] of MOVES){
+          const nr = r + dr, nc = c + dc;
+          if(isValid(nr,nc)){
+            const deg = countMoves(nr,nc);
+            if(deg < minDeg){
+              minDeg = deg;
+              best = [nr,nc];
+            }
+          }
+        }
+        if(!best){
+          return null; // failed
+        }
+        [r,c] = best;
+        board[r][c] = step;
+        path.push([r,c]);
+      }
+      return {board, path};
+    }
+
+    // UI handlers
+    canvas.addEventListener('click', (e)=>{
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const c = Math.floor(x / cellSize);
+      const r = Math.floor(y / cellSize);
+      if(r>=0 && r<N && c>=0 && c<N){
+        start.r = r; start.c = c;
+        startRowInput.value = r+1; startColInput.value = c+1;
+        // mark visually
+        initBoard(N);
+        board[r][c] = 0;
+        drawBoard();
+      }
+    });
+
+    runBtn.addEventListener('click', ()=>{
+      const n = parseInt(sizeInput.value,10);
+      if(isNaN(n) || n<5 || n>20) return alert('Kích thước hợp lệ: 5..20');
+      initBoard(n);
+      const sr = parseInt(startRowInput.value,10)-1;
+      const sc = parseInt(startColInput.value,10)-1;
+      if(sr<0||sr>=N||sc<0||sc>=N) return alert('Vị trí bắt đầu không hợp lệ');
+      start = {r:sr,c:sc};
+      const res = warnsdorff(sr,sc);
+      if(!res){
+        tour = null;
+        alert('Warnsdorff thất bại — thử vị trí khác (hiếm xảy ra trên bàn chuẩn).');
+        drawBoard();
+        return;
+      }
+      board = res.board;
+      tour = res.path;
+      drawBoard(tour, tour.length-1);
+      animateBtn.textContent = 'Bật animation';
+      animating = false;
+    });
+
+    animateBtn.addEventListener('click', ()=>{
+      if(!tour){ alert('Chạy Warnsdorff trước đã (nhấn "Chạy Warnsdorff").'); return; }
+      if(animating){
+        // stop
+        animating = false;
+        animateBtn.textContent = 'Bật animation';
+        if(animationTimer) clearInterval(animationTimer);
+        return;
+      }
+      animating = true;
+      animateBtn.textContent = 'Dừng';
+      const delay = Math.max(10, parseInt(speedInput.value,10) || 120);
+      // animate from 0..N*N-1
+      // to animate, we'll redraw board step by step, painting numbers up to current step
+      // create temp board
+      const temp = new Array(N).fill(null).map(()=>new Array(N).fill(-1));
+      let step = 0;
+      temp[start.r][start.c] = 0;
+      drawBoard(tour, 0);
+      animationTimer = setInterval(()=>{
+        step++;
+        if(step>=tour.length){
+          clearInterval(animationTimer);
+          animating = false;
+          animateBtn.textContent = 'Bật animation';
+          return;
+        }
+        const [r,c] = tour[step];
+        temp[r][c] = step;
+        // copy temp to global board for drawing numbers
+        board = temp.map(row=>row.slice());
+        drawBoard(tour, step);
+      }, delay);
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      initBoard(parseInt(sizeInput.value,10));
+      tour = null;
+      animating = false;
+      if(animationTimer) clearInterval(animationTimer);
+      animateBtn.textContent = 'Bật animation';
+    });
+
+    // react to size change
+    sizeInput.addEventListener('change', ()=>{
+      const n = parseInt(sizeInput.value,10);
+      if(isNaN(n) || n<5 || n>50) return;
+      initBoard(n);
+    });
+
+    // init
+    initBoard(N);
+  </script>
+</body>
+</html>
